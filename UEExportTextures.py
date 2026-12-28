@@ -33,6 +33,9 @@ exported_textures = {}
 # 全局存储材质数据，按材质名汇总
 material_data_dict = {}
 
+# 缓存当前 UE 版本对 FBX 导出选项的支持情况（属性名 -> 是否支持）
+fbx_option_support_cache = {}
+
 # ====================== 配置项 ======================
 
 export_folder = r"E:\work\SM_SefirahCastle_Chair003"  # 导出目录
@@ -42,6 +45,20 @@ target_path = params.get('p')
 if target_path:
     export_folder = r(target_path)
 
+# FBX 导出选项开关：只覆盖这里列出的项，未列出的仍沿用编辑器（工程 ini）里的设置
+fbx_export_options = {
+    "ascii": False,                    # ASCII 文本格式，False = 二进制（体积小、精度高）
+    "collision": True,                 # 导出碰撞体（UCX/UBX/USP 等）
+    "level_of_detail": True,          # 导出 LOD 层级
+    "vertex_color": True,             # 导出顶点色
+    "export_material": True,           # 导出材质（含贴图引用）
+    "export_morph_targets": True,      # 导出 Morph Target（骨骼网格体常用）
+    "export_preview_mesh": True,       # 导出预览网格体（骨骼网格体常用）
+    "force_front_x_axis": False,       # 强制模型朝向 +X 轴（适配其他引擎/软件）
+    "invert_normal_maps": False,       # 反转法线贴图
+    "preserve_local_transform": False, # 保留局部变换（不把变换烘焙到顶点）
+    "map_skeletal_mesh_morph_targets": True,  # 骨骼网格体 Morph Target 映射
+}
 
 fbxDir = os.path.join(export_folder, "original")
 texDir = os.path.join(export_folder, "Tex")
@@ -130,6 +147,39 @@ def run_asset_export(task):
         return False
 
 
+def build_fbx_export_options():
+    """按配置显式构造FBX导出选项，未列出的属性仍沿用编辑器（工程 ini）设置"""
+    if not hasattr(unreal, "FbxExportOption"):
+        print("⚠️ 当前版本无 FbxExportOption，将使用编辑器默认导出设置")
+        return None
+
+    options = unreal.FbxExportOption()
+
+    # 首次调用时探测当前版本支持哪些属性，避免每个模型都重复报警
+    if not fbx_option_support_cache:
+        for prop in fbx_export_options:
+            try:
+                options.get_editor_property(prop)
+                fbx_option_support_cache[prop] = True
+            except Exception:
+                fbx_option_support_cache[prop] = False
+        unsupported = [p for p, ok in fbx_option_support_cache.items() if not ok]
+        if unsupported:
+            print(f"⚠️ 当前版本不支持以下FBX导出选项，已忽略：{', '.join(unsupported)}")
+        else:
+            print(f"✅ 已接管 {len(fbx_export_options)} 项FBX导出选项")
+
+    for prop, value in fbx_export_options.items():
+        if not fbx_option_support_cache.get(prop):
+            continue
+        try:
+            options.set_editor_property(prop, value)
+        except Exception as e:
+            print(f"⚠️ 设置FBX导出选项 {prop}={value} 失败：{e}")
+
+    return options
+
+
 def export_static_mesh_to_fbx(mesh, output_dir):
     """导出静态网格体为FBX"""
     os.makedirs(output_dir, exist_ok=True)
@@ -142,6 +192,10 @@ def export_static_mesh_to_fbx(mesh, output_dir):
     task.automated = True
     task.prompt = False
     task.replace_identical = True
+
+    options = build_fbx_export_options()
+    if options:
+        task.options = options
 
     success = run_asset_export(task)
     if success and os.path.exists(filename) and os.path.getsize(filename) > 0:
@@ -165,13 +219,9 @@ def export_skeletal_mesh_to_fbx(mesh, output_dir):
     task.replace_identical = True
 
     # 骨骼网格体导出依赖 FBX 导出选项，不同版本属性不同，做兼容保护
-    try:
-        if hasattr(unreal, "FbxExportOption"):
-            options = unreal.FbxExportOption()
-            options.set_editor_property("ascii", False)
-            task.options = options
-    except Exception as e:
-        print(f"⚠️ 设置FBX导出选项失败（将使用默认选项）: {e}")
+    options = build_fbx_export_options()
+    if options:
+        task.options = options
 
     success = run_asset_export(task)
     if success and os.path.exists(filename) and os.path.getsize(filename) > 0:
