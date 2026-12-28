@@ -32,6 +32,10 @@ from utils.sbsar_utils import (
 )
 
 
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG_FILE = os.path.join(PROJECT_DIR, 'config.json')
+
+
 class DropFolderListWidget(QListWidget):
     """支持拖拽文件夹的列表控件，用于管理多个输入目录。
 
@@ -153,7 +157,7 @@ class MainWindow(QMainWindow):
         self.image_params = []
         self.matched_files = []
         self.checkbox_widgets = {}
-        self.config_file = os.path.join(os.path.dirname(os.path.dirname(__file__)),'cfg','sbsar_config.json')
+        self.config_file = CONFIG_FILE
         self.init_ui()
         self.load_config()
 
@@ -407,6 +411,7 @@ class MainWindow(QMainWindow):
             'output_folder': self.output_folder_input.text().strip(),
         }
         try:
+            os.makedirs(os.path.dirname(self.config_file), exist_ok=True)
             with open(self.config_file, 'w', encoding='utf-8') as f:
                 json.dump(config, f, indent=2, ensure_ascii=False)
             self.log(f'配置已保存: {self.config_file}')
